@@ -9,6 +9,35 @@
     const MOVE_DURATION = 180;
     const SHUFFLE_DURATION = 48;
     const SHUFFLE_STEPS = 48;
+    const STORAGE_KEY = 'fifteen-game-v1';
+    const TRANSLATIONS = {
+        ru: {
+            title: 'Пятнашки',
+            subtitle: 'Соберите числа по порядку от 1 до 15',
+            moves: 'Ходы',
+            highScore: 'Рекорд',
+            newGame: 'Новая игра',
+            undo: 'Отменить',
+            shuffling: 'Перемешиваем поле…',
+            won: 'Собрано! Отличная партия.',
+            instruction: 'Нажимайте на фишки рядом с пустой клеткой',
+            aria: 'Игра «Пятнашки». Управляйте фишками мышью, касанием или стрелками.',
+            startError: 'Не удалось запустить игру. Обновите страницу.',
+        },
+        en: {
+            title: 'Fifteen',
+            subtitle: 'Arrange the numbers from 1 to 15 in order',
+            moves: 'Moves',
+            highScore: 'Best',
+            newGame: 'New game',
+            undo: 'Undo',
+            shuffling: 'Shuffling the board…',
+            won: 'Solved! Great game.',
+            instruction: 'Select a tile next to the empty space',
+            aria: 'Fifteen puzzle. Move tiles with a mouse, touch, or the arrow keys.',
+            startError: 'The game could not start. Please refresh the page.',
+        },
+    };
     const COLORS = {
         background: 0x0b1020,
         board: 0x111a30,
@@ -27,6 +56,9 @@
         won: false,
         animating: false,
         shuffling: false,
+        history: [],
+        highScore: null,
+        language: 'ru',
         tileSize: 0,
         gap: 0,
     };
@@ -39,6 +71,8 @@
     let movesText;
     let statusText;
     let newGameButton;
+    let undoButton;
+    let languageButton;
     const tiles = new Map();
 
     function isSolved(cells) {
@@ -60,6 +94,57 @@
 
     function solvedCells() {
         return Array.from({ length: CELL_COUNT }, (_, index) => (index + 1) % CELL_COUNT);
+    }
+
+    function isValidCells(cells) {
+        return Array.isArray(cells)
+            && cells.length === CELL_COUNT
+            && new Set(cells).size === CELL_COUNT
+            && cells.every((value) => Number.isInteger(value) && value >= 0 && value < CELL_COUNT);
+    }
+
+    function translate(key) {
+        return TRANSLATIONS[state.language][key];
+    }
+
+    function saveState() {
+        if (state.animating || state.shuffling) return;
+
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify({
+                cells: state.cells,
+                moves: state.moves,
+                won: state.won,
+                history: state.history,
+                highScore: state.highScore,
+                language: state.language,
+            }));
+        } catch (error) {
+            console.warn('The game state could not be saved.', error);
+        }
+    }
+
+    function restoreState() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+            if (!saved || !isValidCells(saved.cells)) return false;
+
+            const history = Array.isArray(saved.history)
+                && saved.history.every((value) => Number.isInteger(value) && value > 0 && value < CELL_COUNT)
+                ? saved.history
+                : [];
+
+            state.cells = [...saved.cells];
+            state.history = [...history];
+            state.moves = Number.isInteger(saved.moves) && saved.moves >= 0 ? saved.moves : history.length;
+            state.won = isSolved(state.cells);
+            state.highScore = Number.isInteger(saved.highScore) && saved.highScore > 0 ? saved.highScore : null;
+            state.language = saved.language === 'en' ? 'en' : 'ru';
+            return true;
+        } catch (error) {
+            console.warn('The saved game state could not be restored.', error);
+            return false;
+        }
     }
 
     function createShuffleMoves() {
@@ -140,13 +225,22 @@
     }
 
     function updateLabels() {
-        movesText.text = `Ходы: ${state.moves}`;
+        document.documentElement.lang = state.language;
+        document.title = state.language === 'ru' ? 'Пятнашки | Game of Fifteen' : 'Fifteen Puzzle';
+        app.canvas.setAttribute('aria-label', translate('aria'));
+        title.text = translate('title');
+        subtitle.text = translate('subtitle');
+        movesText.text = `${translate('moves')}: ${state.moves}  ·  ${translate('highScore')}: ${state.highScore ?? '—'}`;
+        newGameButton.label.text = translate('newGame');
+        undoButton.label.text = translate('undo');
+        languageButton.label.text = state.language === 'ru' ? 'EN' : 'RU';
         statusText.text = state.shuffling
-            ? 'Перемешиваем поле…'
+            ? translate('shuffling')
             : state.won
-                ? 'Собрано! Отличная партия.'
-                : 'Нажимайте на фишки рядом с пустой клеткой';
+                ? translate('won')
+                : translate('instruction');
         statusText.style.fill = state.won ? COLORS.success : COLORS.secondaryText;
+        updateButtonStates();
     }
 
     function animateTile(tile, destination, onComplete, duration = MOVE_DURATION) {
@@ -200,14 +294,49 @@
         state.animating = true;
         [state.cells[tileIndex], state.cells[emptyIndex]] = [state.cells[emptyIndex], state.cells[tileIndex]];
         state.moves += 1;
+        state.history.push(value);
 
         animateTile(tiles.get(value), cellPosition(emptyIndex), () => {
             state.animating = false;
             state.won = isSolved(state.cells);
+            if (state.won && (state.highScore === null || state.moves < state.highScore)) {
+                state.highScore = state.moves;
+            }
             updateLabels();
+            saveState();
             if (state.won) celebrate();
         });
         updateLabels();
+    }
+
+    function undoMove() {
+        if (state.animating || state.history.length === 0) return;
+
+        const value = state.history.pop();
+        const tileIndex = state.cells.indexOf(value);
+        const emptyIndex = state.cells.indexOf(EMPTY);
+        if (!neighborsOf(emptyIndex).includes(tileIndex)) {
+            state.history.push(value);
+            return;
+        }
+
+        state.animating = true;
+        state.won = false;
+        state.moves = Math.max(0, state.moves - 1);
+        [state.cells[tileIndex], state.cells[emptyIndex]] = [state.cells[emptyIndex], state.cells[tileIndex]];
+
+        animateTile(tiles.get(value), cellPosition(emptyIndex), () => {
+            state.animating = false;
+            updateLabels();
+            saveState();
+        });
+        updateLabels();
+    }
+
+    function toggleLanguage() {
+        state.language = state.language === 'ru' ? 'en' : 'ru';
+        updateLabels();
+        saveState();
     }
 
     function newGame() {
@@ -223,6 +352,7 @@
         state.cells = solvedCells();
         state.moves = 0;
         state.won = false;
+        state.history = [];
         state.animating = true;
         state.shuffling = true;
         redrawBoard();
@@ -233,6 +363,7 @@
                 state.animating = false;
                 state.shuffling = false;
                 updateLabels();
+                saveState();
                 return;
             }
 
@@ -248,15 +379,15 @@
         playNextMove();
     }
 
-    function createButton() {
+    function createButton(width, height, onTap, fontSize = 17) {
         const button = new PIXI.Container();
         const background = new PIXI.Graphics();
         const label = new PIXI.Text({
-            text: 'Новая игра',
+            text: '',
             style: {
                 fill: COLORS.primaryText,
                 fontFamily: 'Inter, system-ui, sans-serif',
-                fontSize: 17,
+                fontSize,
                 fontWeight: '600',
             },
         });
@@ -264,22 +395,46 @@
         label.anchor.set(0.5);
         button.background = background;
         button.label = label;
+        button.buttonWidth = width;
+        button.buttonHeight = height;
+        button.disabled = false;
+        button.hovered = false;
         button.eventMode = 'static';
         button.cursor = 'pointer';
         button.addChild(background, label);
-        button.on('pointertap', newGame);
-        button.on('pointerover', () => drawButton(button, true));
-        button.on('pointerout', () => drawButton(button, false));
+        button.on('pointertap', () => {
+            if (!button.disabled) onTap();
+        });
+        button.on('pointerover', () => {
+            button.hovered = true;
+            drawButton(button);
+        });
+        button.on('pointerout', () => {
+            button.hovered = false;
+            drawButton(button);
+        });
         return button;
     }
 
-    function drawButton(button, hovered) {
-        const width = 146;
-        const height = 44;
+    function drawButton(button) {
+        const { buttonWidth: width, buttonHeight: height } = button;
+        const color = button.disabled ? 0x2b3655 : button.hovered ? 0x7c99ff : COLORS.accent;
         button.background.clear()
             .roundRect(0, 0, width, height, 13)
-            .fill(hovered ? 0x7c99ff : COLORS.accent);
+            .fill(color);
         button.label.position.set(width / 2, height / 2);
+        button.label.alpha = button.disabled ? 0.55 : 1;
+        button.cursor = button.disabled ? 'default' : 'pointer';
+    }
+
+    function updateButtonStates() {
+        if (!undoButton || !newGameButton) return;
+
+        undoButton.disabled = state.animating || state.history.length === 0;
+        newGameButton.disabled = state.animating;
+        drawButton(undoButton);
+        drawButton(newGameButton);
+        drawButton(languageButton);
     }
 
     function layout() {
@@ -287,8 +442,8 @@
         const screenHeight = app.screen.height;
         const compact = screenHeight < 650;
         const horizontalPadding = Math.max(18, Math.min(32, screenWidth * 0.05));
-        const headerHeight = compact ? 110 : 150;
-        const footerHeight = compact ? 92 : 122;
+        const headerHeight = compact ? 100 : 150;
+        const footerHeight = compact ? 142 : 150;
         const available = Math.min(
             screenWidth - horizontalPadding * 2,
             screenHeight - headerHeight - footerHeight,
@@ -303,15 +458,21 @@
         title.position.set(screenWidth / 2, compact ? 28 : 38);
         subtitle.visible = !compact;
         subtitle.position.set(screenWidth / 2, 91);
-        statusText.visible = screenHeight >= 430;
+        statusText.visible = screenHeight >= 500;
+        movesText.style.fontSize = compact ? 15 : 17;
 
-        const boardY = compact ? 82 : 130;
+        const boardY = compact ? 72 : 130;
+        const boardBottom = boardY + boardSize;
         board.position.set((screenWidth - boardSize) / 2, boardY);
-        movesText.position.set((screenWidth - boardSize) / 2, boardY + boardSize + (compact ? 18 : 24));
-        newGameButton.position.set((screenWidth + boardSize) / 2 - 146, boardY + boardSize + (compact ? 8 : 14));
-        statusText.position.set(screenWidth / 2, boardY + boardSize + (compact ? 70 : 84));
+        movesText.position.set(screenWidth / 2, boardBottom + 14);
+        undoButton.position.set(screenWidth / 2 - 143, boardBottom + 46);
+        newGameButton.position.set(screenWidth / 2 - 3, boardBottom + 46);
+        languageButton.position.set(screenWidth - 70, compact ? 16 : 24);
+        statusText.position.set(screenWidth / 2, boardBottom + 102);
 
-        drawButton(newGameButton, false);
+        drawButton(newGameButton);
+        drawButton(undoButton);
+        drawButton(languageButton);
         redrawBoard();
     }
 
@@ -344,23 +505,25 @@
                     won: state.won,
                     animating: state.animating,
                     shuffling: state.shuffling,
+                    history: [...state.history],
+                    highScore: state.highScore,
+                    language: state.language,
                 };
             },
             setCells(cells) {
-                const isValid = Array.isArray(cells)
-                    && cells.length === CELL_COUNT
-                    && new Set(cells).size === CELL_COUNT
-                    && cells.every((value) => Number.isInteger(value) && value >= 0 && value < CELL_COUNT);
-
-                if (!isValid) throw new Error('The test board must contain every value from 0 to 15 exactly once.');
+                if (!isValidCells(cells)) {
+                    throw new Error('The test board must contain every value from 0 to 15 exactly once.');
+                }
 
                 state.cells = [...cells];
                 state.moves = 0;
                 state.won = isSolved(state.cells);
                 state.animating = false;
                 state.shuffling = false;
+                state.history = [];
                 redrawBoard();
                 updateLabels();
+                saveState();
             },
             getTileCenter(value) {
                 const tile = tiles.get(value);
@@ -371,6 +534,17 @@
                     y: board.y + tile.y + state.tileSize / 2,
                 };
             },
+            getControlCenter(name) {
+                const controls = { undo: undoButton, language: languageButton, newGame: newGameButton };
+                const control = controls[name];
+                if (!control) throw new Error(`Control ${name} does not exist.`);
+
+                return {
+                    x: control.x + control.buttonWidth / 2,
+                    y: control.y + control.buttonHeight / 2,
+                };
+            },
+            toggleLanguage,
         };
     }
 
@@ -383,7 +557,6 @@
             resolution: Math.min(window.devicePixelRatio || 1, 2),
         });
 
-        app.canvas.setAttribute('aria-label', 'Игра «Пятнашки». Управляйте фишками мышью, касанием или стрелками.');
         app.canvas.setAttribute('role', 'application');
         document.getElementById('game').appendChild(app.canvas);
 
@@ -404,18 +577,31 @@
 
         title.anchor.set(0.5, 0);
         subtitle.anchor.set(0.5, 0);
+        movesText.anchor.set(0.5, 0);
         statusText.anchor.set(0.5, 0);
         board = new PIXI.Container();
         boardSurface = new PIXI.Graphics();
         board.addChild(boardSurface);
-        newGameButton = createButton();
-        app.stage.addChild(title, subtitle, board, movesText, newGameButton, statusText);
+        newGameButton = createButton(146, 44, newGame);
+        undoButton = createButton(128, 44, undoMove);
+        languageButton = createButton(52, 38, toggleLanguage, 15);
+        app.stage.addChild(
+            title,
+            subtitle,
+            board,
+            movesText,
+            undoButton,
+            newGameButton,
+            languageButton,
+            statusText,
+        );
 
-        state.cells = solvedCells();
+        const restored = restoreState();
+        if (!restored) state.cells = solvedCells();
         layout();
         updateLabels();
         exposeTestApi();
-        startShuffle();
+        if (!restored) startShuffle();
 
         window.addEventListener('resize', layout);
         window.addEventListener('keydown', handleKeyboard);
@@ -423,6 +609,7 @@
 
     start().catch((error) => {
         console.error(error);
-        document.getElementById('game').textContent = 'Не удалось запустить игру. Обновите страницу.';
+        const language = document.documentElement.lang === 'en' ? 'en' : 'ru';
+        document.getElementById('game').textContent = TRANSLATIONS[language].startError;
     });
 })();

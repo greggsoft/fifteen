@@ -7,6 +7,13 @@ const ALMOST_SOLVED = [
     13, 14, 0, 15,
 ];
 
+const TWO_MOVES_FROM_SOLVED = [
+    1, 2, 3, 4,
+    5, 6, 7, 8,
+    9, 10, 11, 12,
+    13, 0, 14, 15,
+];
+
 async function openGame(page, waitForShuffle = true) {
     await page.goto('/?test');
     await page.waitForFunction(() => Boolean(window.__fifteenTest));
@@ -25,6 +32,13 @@ async function getState(page) {
 
 async function waitForMove(page) {
     await page.waitForFunction(() => !window.__fifteenTest.getState().animating);
+}
+
+async function clickControl(page, name) {
+    const center = await page.evaluate((controlName) => (
+        window.__fifteenTest.getControlCenter(controlName)
+    ), name);
+    await page.mouse.click(center.x, center.y);
 }
 
 function isSolvable(cells) {
@@ -64,6 +78,7 @@ test.describe('Fifteen puzzle', () => {
     });
 
     test('animates the opening shuffle', async ({ page }) => {
+        await page.evaluate(() => localStorage.clear());
         await page.goto('/?test');
         await page.waitForFunction(() => Boolean(window.__fifteenTest));
 
@@ -105,6 +120,48 @@ test.describe('Fifteen puzzle', () => {
         expect(state.moves).toBe(1);
     });
 
+    test('undoes the latest move with the undo button', async ({ page }) => {
+        await setBoard(page, TWO_MOVES_FROM_SOLVED);
+        await page.keyboard.press('ArrowLeft');
+        await waitForMove(page);
+
+        await clickControl(page, 'undo');
+        await waitForMove(page);
+
+        const state = await getState(page);
+        expect(state.cells).toEqual(TWO_MOVES_FROM_SOLVED);
+        expect(state.moves).toBe(0);
+        expect(state.history).toEqual([]);
+    });
+
+    test('restores the current game from local storage', async ({ page }) => {
+        await setBoard(page, TWO_MOVES_FROM_SOLVED);
+        await page.keyboard.press('ArrowLeft');
+        await waitForMove(page);
+        const savedState = await getState(page);
+
+        await page.reload();
+        await page.waitForFunction(() => Boolean(window.__fifteenTest));
+
+        const restoredState = await getState(page);
+        expect(restoredState.cells).toEqual(savedState.cells);
+        expect(restoredState.moves).toBe(1);
+        expect(restoredState.history).toEqual([14]);
+        expect(restoredState.shuffling).toBe(false);
+    });
+
+    test('persists the selected English language', async ({ page }) => {
+        await page.evaluate(() => window.__fifteenTest.toggleLanguage());
+        expect((await getState(page)).language).toBe('en');
+
+        await page.reload();
+        await page.waitForFunction(() => Boolean(window.__fifteenTest));
+
+        expect((await getState(page)).language).toBe('en');
+        await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+        await expect(page).toHaveTitle('Fifteen Puzzle');
+    });
+
     test('ignores a non-adjacent tile', async ({ page }) => {
         await setBoard(page, ALMOST_SOLVED);
         const center = await page.evaluate(() => window.__fifteenTest.getTileCenter(1));
@@ -124,5 +181,17 @@ test.describe('Fifteen puzzle', () => {
         const state = await getState(page);
         expect(state.won).toBe(true);
         expect(state.moves).toBe(1);
+        expect(state.highScore).toBe(1);
+    });
+
+    test('persists the high score', async ({ page }) => {
+        await setBoard(page, ALMOST_SOLVED);
+        await page.keyboard.press('ArrowLeft');
+        await waitForMove(page);
+
+        await page.reload();
+        await page.waitForFunction(() => Boolean(window.__fifteenTest));
+
+        expect((await getState(page)).highScore).toBe(1);
     });
 });
