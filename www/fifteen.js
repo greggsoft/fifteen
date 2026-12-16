@@ -6,12 +6,14 @@
     const GRID_SIZE = 4;
     const CELL_COUNT = GRID_SIZE * GRID_SIZE;
     const EMPTY = 0;
+    const MOVE_DURATION = 180;
+    const SHUFFLE_DURATION = 48;
+    const SHUFFLE_STEPS = 48;
     const COLORS = {
         background: 0x0b1020,
         board: 0x111a30,
         boardBorder: 0x334166,
         tile: 0xf2c14e,
-        tileHover: 0xffd86b,
         tileText: 0x18213a,
         primaryText: 0xf7f8ff,
         secondaryText: 0xaab4d2,
@@ -24,6 +26,7 @@
         moves: 0,
         won: false,
         animating: false,
+        shuffling: false,
         tileSize: 0,
         gap: 0,
     };
@@ -55,21 +58,26 @@
         return neighbors;
     }
 
-    function shuffledCells() {
-        const cells = Array.from({ length: CELL_COUNT }, (_, index) => (index + 1) % CELL_COUNT);
+    function solvedCells() {
+        return Array.from({ length: CELL_COUNT }, (_, index) => (index + 1) % CELL_COUNT);
+    }
+
+    function createShuffleMoves() {
+        const cells = solvedCells();
+        const moves = [];
         let emptyIndex = CELL_COUNT - 1;
         let previousEmptyIndex = -1;
 
-        // A random walk from the solved board always produces a solvable position.
-        for (let step = 0; step < 220; step += 1) {
+        for (let step = 0; step < SHUFFLE_STEPS; step += 1) {
             const candidates = neighborsOf(emptyIndex).filter((index) => index !== previousEmptyIndex);
             const nextIndex = candidates[Math.floor(Math.random() * candidates.length)];
+            moves.push(cells[nextIndex]);
             [cells[emptyIndex], cells[nextIndex]] = [cells[nextIndex], cells[emptyIndex]];
             previousEmptyIndex = emptyIndex;
             emptyIndex = nextIndex;
         }
 
-        return isSolved(cells) ? shuffledCells() : cells;
+        return isSolved(cells) ? createShuffleMoves() : moves;
     }
 
     function cellPosition(index) {
@@ -79,10 +87,10 @@
         };
     }
 
-    function drawTile(tile, hovered) {
+    function drawTile(tile) {
         tile.background.clear()
             .roundRect(0, 0, state.tileSize, state.tileSize, state.tileSize * 0.16)
-            .fill(hovered ? COLORS.tileHover : COLORS.tile);
+            .fill(COLORS.tile);
 
         tile.label.style.fontSize = Math.round(state.tileSize * 0.4);
         tile.label.position.set(state.tileSize / 2, state.tileSize / 2);
@@ -108,8 +116,6 @@
         tile.cursor = 'pointer';
         tile.addChild(background, label);
         tile.on('pointertap', () => moveTile(value));
-        tile.on('pointerover', () => drawTile(tile, true));
-        tile.on('pointerout', () => drawTile(tile, false));
         board.addChild(tile);
         tiles.set(value, tile);
         return tile;
@@ -126,7 +132,7 @@
             if (value === EMPTY) return;
             const tile = tiles.get(value) || createTile(value);
             const position = cellPosition(index);
-            drawTile(tile, false);
+            drawTile(tile);
             tile.position.set(position.x, position.y);
             tile.alpha = 1;
             tile.scale.set(1);
@@ -135,20 +141,23 @@
 
     function updateLabels() {
         movesText.text = `Ходы: ${state.moves}`;
-        statusText.text = state.won ? 'Собрано! Отличная партия.' : 'Нажимайте на фишки рядом с пустой клеткой';
+        statusText.text = state.shuffling
+            ? 'Перемешиваем поле…'
+            : state.won
+                ? 'Собрано! Отличная партия.'
+                : 'Нажимайте на фишки рядом с пустой клеткой';
         statusText.style.fill = state.won ? COLORS.success : COLORS.secondaryText;
     }
 
-    function animateTile(tile, destination, onComplete) {
+    function animateTile(tile, destination, onComplete, duration = MOVE_DURATION) {
         const startX = tile.x;
         const startY = tile.y;
-        const duration = 120;
         let elapsed = 0;
 
         const tick = (ticker) => {
             elapsed += ticker.deltaMS;
             const progress = Math.min(elapsed / duration, 1);
-            const eased = 1 - Math.pow(1 - progress, 3);
+            const eased = 1 - Math.pow(1 - progress, 4);
             tile.position.set(
                 startX + (destination.x - startX) * eased,
                 startY + (destination.y - startY) * eased,
@@ -204,12 +213,39 @@
     function newGame() {
         if (state.animating) return;
 
-        state.cells = shuffledCells();
+        startShuffle();
+    }
+
+    function startShuffle() {
+        const moves = createShuffleMoves();
+        let moveIndex = 0;
+
+        state.cells = solvedCells();
         state.moves = 0;
         state.won = false;
-        state.animating = false;
+        state.animating = true;
+        state.shuffling = true;
         redrawBoard();
         updateLabels();
+
+        const playNextMove = () => {
+            if (moveIndex === moves.length) {
+                state.animating = false;
+                state.shuffling = false;
+                updateLabels();
+                return;
+            }
+
+            const value = moves[moveIndex];
+            const tileIndex = state.cells.indexOf(value);
+            const emptyIndex = state.cells.indexOf(EMPTY);
+            [state.cells[tileIndex], state.cells[emptyIndex]] = [state.cells[emptyIndex], state.cells[tileIndex]];
+            moveIndex += 1;
+
+            animateTile(tiles.get(value), cellPosition(emptyIndex), playNextMove, SHUFFLE_DURATION);
+        };
+
+        playNextMove();
     }
 
     function createButton() {
@@ -307,6 +343,7 @@
                     moves: state.moves,
                     won: state.won,
                     animating: state.animating,
+                    shuffling: state.shuffling,
                 };
             },
             setCells(cells) {
@@ -321,6 +358,7 @@
                 state.moves = 0;
                 state.won = isSolved(state.cells);
                 state.animating = false;
+                state.shuffling = false;
                 redrawBoard();
                 updateLabels();
             },
@@ -373,10 +411,11 @@
         newGameButton = createButton();
         app.stage.addChild(title, subtitle, board, movesText, newGameButton, statusText);
 
-        state.cells = shuffledCells();
+        state.cells = solvedCells();
         layout();
         updateLabels();
         exposeTestApi();
+        startShuffle();
 
         window.addEventListener('resize', layout);
         window.addEventListener('keydown', handleKeyboard);

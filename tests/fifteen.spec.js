@@ -7,9 +7,12 @@ const ALMOST_SOLVED = [
     13, 14, 0, 15,
 ];
 
-async function openGame(page) {
+async function openGame(page, waitForShuffle = true) {
     await page.goto('/?test');
     await page.waitForFunction(() => Boolean(window.__fifteenTest));
+    if (waitForShuffle) {
+        await page.waitForFunction(() => !window.__fifteenTest.getState().shuffling);
+    }
 }
 
 async function setBoard(page, cells) {
@@ -58,6 +61,21 @@ test.describe('Fifteen puzzle', () => {
 
         expect(isSolvable(state.cells)).toBe(true);
         expect(state.won).toBe(false);
+    });
+
+    test('animates the opening shuffle', async ({ page }) => {
+        await page.goto('/?test');
+        await page.waitForFunction(() => Boolean(window.__fifteenTest));
+
+        const openingState = await getState(page);
+        expect(openingState.shuffling).toBe(true);
+        expect(openingState.animating).toBe(true);
+
+        await page.waitForFunction(() => !window.__fifteenTest.getState().shuffling);
+        const shuffledState = await getState(page);
+        expect(shuffledState.moves).toBe(0);
+        expect(shuffledState.won).toBe(false);
+        expect(isSolvable(shuffledState.cells)).toBe(true);
     });
 
     test('moves an adjacent tile with the keyboard', async ({ page }) => {
