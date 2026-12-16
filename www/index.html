@@ -1,9 +1,51 @@
-<html>
+<!doctype html>
+<html lang="ru">
 <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#0b1020">
+    <meta name="description" content="Классическая игра в пятнашки на PixiJS">
     <title>Пятнашки | Game of Fifteen</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/underscore.js/1.8.3/underscore-min.js"></script>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+
+        html,
+        body,
+        #game {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        body {
+            background: #0b1020;
+            color: #f7f8ff;
+            font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            overscroll-behavior: none;
+        }
+
+        canvas {
+            display: block;
+            touch-action: none;
+        }
+
+        noscript {
+            display: grid;
+            min-height: 100%;
+            place-items: center;
+            padding: 2rem;
+            text-align: center;
+        }
+    </style>
 </head>
 <body>
+    <main id="game">
+        <noscript>Для запуска игры необходимо включить JavaScript.</noscript>
+    </main>
+    <script src="https://cdn.jsdelivr.net/npm/pixi.js@8.23.0/dist/pixi.min.js"></script>
     <script src="fifteen.js"></script>
 </body>
 </html>

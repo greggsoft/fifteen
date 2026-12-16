@@ -2,15 +2,18 @@
   "name": "fifteen",
   "version": "1.0.0",
   "private": true,
-  "license":"UNLICENSED",
+  "license": "UNLICENSED",
   "author": {
     "name": "Mikhail Menshenin",
     "email": "greggsoft@gmail.com"
   },
   "scripts": {
-    "start": "http-server www -a 127.0.0.1"
+    "start": "http-server www -a 127.0.0.1",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "http-server": "^14.1.1"
   }
 }
