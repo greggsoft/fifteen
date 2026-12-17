@@ -9,6 +9,13 @@
     const MOVE_DURATION = 180;
     const SHUFFLE_DURATION = 48;
     const SHUFFLE_STEPS = 48;
+    const SHUFFLE_ATTEMPTS = 32;
+    const FALLBACK_SHUFFLE_MOVES = [
+        12, 11, 15, 14, 13, 9, 5, 6, 10, 13, 9, 5, 6, 1, 2, 10, 7, 8,
+        11, 15, 14, 12, 15, 14, 13, 9, 5, 6, 1, 2, 10, 7, 2, 10, 7, 3,
+        8, 11, 4, 8, 3, 2, 10, 1, 6, 5, 12, 13, 14, 15, 13, 14, 9, 10,
+        1, 6, 10, 12, 5, 10, 6, 7, 2, 1, 12, 9, 14, 5, 9, 12, 11, 3,
+    ];
     const STORAGE_KEY = 'fifteen-game-v1';
     const TRANSLATIONS = {
         ru: {
@@ -17,10 +24,12 @@
             moves: 'Ходы',
             highScore: 'Рекорд',
             newGame: 'Новая игра',
-            undo: 'Отменить',
+            undo: 'Назад',
+            highlight: 'Подсв.',
             shuffling: 'Перемешиваем поле…',
             won: 'Собрано! Отличная партия.',
             instruction: 'Нажимайте на фишки рядом с пустой клеткой',
+            instructionDesktop: 'Используйте стрелки или нажимайте на фишки рядом с пустой клеткой',
             aria: 'Игра «Пятнашки». Управляйте фишками мышью, касанием или стрелками.',
             startError: 'Не удалось запустить игру. Обновите страницу.',
         },
@@ -31,9 +40,11 @@
             highScore: 'Best',
             newGame: 'New game',
             undo: 'Undo',
+            highlight: 'Hints',
             shuffling: 'Shuffling the board…',
             won: 'Solved! Great game.',
             instruction: 'Select a tile next to the empty space',
+            instructionDesktop: 'Use the arrow keys or select a tile next to the empty space',
             aria: 'Fifteen puzzle. Move tiles with a mouse, touch, or the arrow keys.',
             startError: 'The game could not start. Please refresh the page.',
         },
@@ -43,6 +54,7 @@
         board: 0x111a30,
         boardBorder: 0x334166,
         tile: 0xf2c14e,
+        tileCorrect: 0x58d68d,
         tileText: 0x18213a,
         primaryText: 0xf7f8ff,
         secondaryText: 0xaab4d2,
@@ -59,6 +71,8 @@
         history: [],
         highScore: null,
         language: 'ru',
+        highlightCorrect: true,
+        desktop: true,
         tileSize: 0,
         gap: 0,
     };
@@ -73,6 +87,7 @@
     let newGameButton;
     let undoButton;
     let languageButton;
+    let highlightButton;
     const tiles = new Map();
 
     function isSolved(cells) {
@@ -94,6 +109,10 @@
 
     function solvedCells() {
         return Array.from({ length: CELL_COUNT }, (_, index) => (index + 1) % CELL_COUNT);
+    }
+
+    function hasNoCorrectTiles(cells) {
+        return cells.every((value, index) => value === EMPTY || value !== index + 1);
     }
 
     function isValidCells(cells) {
@@ -118,6 +137,7 @@
                 history: state.history,
                 highScore: state.highScore,
                 language: state.language,
+                highlightCorrect: state.highlightCorrect,
             }));
         } catch (error) {
             console.warn('The game state could not be saved.', error);
@@ -129,6 +149,11 @@
             const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
             if (!saved || !isValidCells(saved.cells)) return false;
 
+            state.highScore = Number.isInteger(saved.highScore) && saved.highScore > 0 ? saved.highScore : null;
+            state.language = saved.language === 'en' ? 'en' : 'ru';
+            state.highlightCorrect = saved.highlightCorrect !== false;
+            if (isSolved(saved.cells)) return false;
+
             const history = Array.isArray(saved.history)
                 && saved.history.every((value) => Number.isInteger(value) && value > 0 && value < CELL_COUNT)
                 ? saved.history
@@ -137,9 +162,7 @@
             state.cells = [...saved.cells];
             state.history = [...history];
             state.moves = Number.isInteger(saved.moves) && saved.moves >= 0 ? saved.moves : history.length;
-            state.won = isSolved(state.cells);
-            state.highScore = Number.isInteger(saved.highScore) && saved.highScore > 0 ? saved.highScore : null;
-            state.language = saved.language === 'en' ? 'en' : 'ru';
+            state.won = false;
             return true;
         } catch (error) {
             console.warn('The saved game state could not be restored.', error);
@@ -148,21 +171,26 @@
     }
 
     function createShuffleMoves() {
-        const cells = solvedCells();
-        const moves = [];
-        let emptyIndex = CELL_COUNT - 1;
-        let previousEmptyIndex = -1;
+        for (let attempt = 0; attempt < SHUFFLE_ATTEMPTS; attempt += 1) {
+            const cells = solvedCells();
+            const moves = [];
+            let emptyIndex = CELL_COUNT - 1;
+            let previousEmptyIndex = -1;
 
-        for (let step = 0; step < SHUFFLE_STEPS; step += 1) {
-            const candidates = neighborsOf(emptyIndex).filter((index) => index !== previousEmptyIndex);
-            const nextIndex = candidates[Math.floor(Math.random() * candidates.length)];
-            moves.push(cells[nextIndex]);
-            [cells[emptyIndex], cells[nextIndex]] = [cells[nextIndex], cells[emptyIndex]];
-            previousEmptyIndex = emptyIndex;
-            emptyIndex = nextIndex;
+            for (let step = 0; step < SHUFFLE_STEPS; step += 1) {
+                const candidates = neighborsOf(emptyIndex).filter((index) => index !== previousEmptyIndex);
+                const nextIndex = candidates[Math.floor(Math.random() * candidates.length)];
+                moves.push(cells[nextIndex]);
+                [cells[emptyIndex], cells[nextIndex]] = [cells[nextIndex], cells[emptyIndex]];
+                previousEmptyIndex = emptyIndex;
+                emptyIndex = nextIndex;
+            }
+
+            if (hasNoCorrectTiles(cells)) return moves;
         }
 
-        return isSolved(cells) ? createShuffleMoves() : moves;
+        // This fixed legal path is a bounded fallback ending in a solvable derangement.
+        return [...FALLBACK_SHUFFLE_MOVES];
     }
 
     function cellPosition(index) {
@@ -173,9 +201,10 @@
     }
 
     function drawTile(tile) {
+        const correctPosition = state.cells.indexOf(tile.value) === tile.value - 1;
         tile.background.clear()
             .roundRect(0, 0, state.tileSize, state.tileSize, state.tileSize * 0.16)
-            .fill(COLORS.tile);
+            .fill(state.highlightCorrect && correctPosition ? COLORS.tileCorrect : COLORS.tile);
 
         tile.label.style.fontSize = Math.round(state.tileSize * 0.4);
         tile.label.position.set(state.tileSize / 2, state.tileSize / 2);
@@ -197,6 +226,7 @@
         label.anchor.set(0.5);
         tile.background = background;
         tile.label = label;
+        tile.value = value;
         tile.eventMode = 'static';
         tile.cursor = 'pointer';
         tile.addChild(background, label);
@@ -234,11 +264,12 @@
         newGameButton.label.text = translate('newGame');
         undoButton.label.text = translate('undo');
         languageButton.label.text = state.language === 'ru' ? 'EN' : 'RU';
+        highlightButton.label.text = translate('highlight');
         statusText.text = state.shuffling
             ? translate('shuffling')
             : state.won
                 ? translate('won')
-                : translate('instruction');
+                : translate(state.desktop ? 'instructionDesktop' : 'instruction');
         statusText.style.fill = state.won ? COLORS.success : COLORS.secondaryText;
         updateButtonStates();
     }
@@ -296,6 +327,7 @@
         state.moves += 1;
         state.history.push(value);
 
+        drawTile(tiles.get(value));
         animateTile(tiles.get(value), cellPosition(emptyIndex), () => {
             state.animating = false;
             state.won = isSolved(state.cells);
@@ -325,6 +357,7 @@
         state.moves = Math.max(0, state.moves - 1);
         [state.cells[tileIndex], state.cells[emptyIndex]] = [state.cells[emptyIndex], state.cells[tileIndex]];
 
+        drawTile(tiles.get(value));
         animateTile(tiles.get(value), cellPosition(emptyIndex), () => {
             state.animating = false;
             updateLabels();
@@ -335,6 +368,13 @@
 
     function toggleLanguage() {
         state.language = state.language === 'ru' ? 'en' : 'ru';
+        updateLabels();
+        saveState();
+    }
+
+    function toggleHighlight() {
+        state.highlightCorrect = !state.highlightCorrect;
+        redrawBoard();
         updateLabels();
         saveState();
     }
@@ -373,6 +413,7 @@
             [state.cells[tileIndex], state.cells[emptyIndex]] = [state.cells[emptyIndex], state.cells[tileIndex]];
             moveIndex += 1;
 
+            drawTile(tiles.get(value));
             animateTile(tiles.get(value), cellPosition(emptyIndex), playNextMove, SHUFFLE_DURATION);
         };
 
@@ -416,6 +457,62 @@
         return button;
     }
 
+    function createToggle(onTap) {
+        const toggle = new PIXI.Container();
+        const track = new PIXI.Graphics();
+        const knob = new PIXI.Graphics();
+        const label = new PIXI.Text({
+            text: '',
+            style: {
+                fill: COLORS.primaryText,
+                fontFamily: 'Inter, system-ui, sans-serif',
+                fontSize: 13,
+                fontWeight: '600',
+            },
+        });
+
+        label.anchor.set(0, 0.5);
+        label.position.set(0, 19);
+        toggle.track = track;
+        toggle.knob = knob;
+        toggle.label = label;
+        toggle.buttonWidth = 104;
+        toggle.buttonHeight = 38;
+        toggle.hovered = false;
+        toggle.eventMode = 'static';
+        toggle.cursor = 'pointer';
+        toggle.hitArea = new PIXI.Rectangle(0, 0, toggle.buttonWidth, toggle.buttonHeight);
+        toggle.addChild(label, track, knob);
+        toggle.on('pointertap', onTap);
+        toggle.on('pointerover', () => {
+            toggle.hovered = true;
+            drawHighlightToggle();
+        });
+        toggle.on('pointerout', () => {
+            toggle.hovered = false;
+            drawHighlightToggle();
+        });
+        return toggle;
+    }
+
+    function drawHighlightToggle() {
+        if (!highlightButton) return;
+
+        const trackX = 52;
+        const trackY = 7;
+        const trackWidth = 50;
+        const trackHeight = 24;
+        const knobX = state.highlightCorrect ? trackX + trackWidth - 12 : trackX + 12;
+
+        highlightButton.track.clear()
+            .roundRect(trackX, trackY, trackWidth, trackHeight, trackHeight / 2)
+            .fill(state.highlightCorrect ? COLORS.success : 0x3b4664);
+        highlightButton.knob.clear()
+            .circle(knobX, trackY + trackHeight / 2, 9)
+            .fill(COLORS.primaryText);
+        highlightButton.alpha = highlightButton.hovered ? 0.82 : 1;
+    }
+
     function drawButton(button) {
         const { buttonWidth: width, buttonHeight: height } = button;
         const color = button.disabled ? 0x2b3655 : button.hovered ? 0x7c99ff : COLORS.accent;
@@ -430,17 +527,19 @@
     function updateButtonStates() {
         if (!undoButton || !newGameButton) return;
 
-        undoButton.disabled = state.animating || state.history.length === 0;
-        newGameButton.disabled = state.animating;
+        undoButton.disabled = state.history.length === 0;
+        newGameButton.disabled = false;
         drawButton(undoButton);
         drawButton(newGameButton);
         drawButton(languageButton);
+        drawHighlightToggle();
     }
 
     function layout() {
         const screenWidth = app.screen.width;
         const screenHeight = app.screen.height;
         const compact = screenHeight < 650;
+        state.desktop = screenWidth >= 768;
         const horizontalPadding = Math.max(18, Math.min(32, screenWidth * 0.05));
         const headerHeight = compact ? 100 : 150;
         const footerHeight = compact ? 142 : 150;
@@ -465,15 +564,27 @@
         const boardBottom = boardY + boardSize;
         board.position.set((screenWidth - boardSize) / 2, boardY);
         movesText.position.set(screenWidth / 2, boardBottom + 14);
-        undoButton.position.set(screenWidth / 2 - 143, boardBottom + 46);
-        newGameButton.position.set(screenWidth / 2 - 3, boardBottom + 46);
+        const controlsGap = 12;
+        const controlsWidth = undoButton.buttonWidth
+            + highlightButton.buttonWidth
+            + newGameButton.buttonWidth
+            + controlsGap * 2;
+        const controlsX = (screenWidth - controlsWidth) / 2;
+        undoButton.position.set(controlsX, boardBottom + 46);
+        highlightButton.position.set(controlsX + undoButton.buttonWidth + controlsGap, boardBottom + 49);
+        newGameButton.position.set(
+            controlsX + undoButton.buttonWidth + highlightButton.buttonWidth + controlsGap * 2,
+            boardBottom + 46,
+        );
         languageButton.position.set(screenWidth - 70, compact ? 16 : 24);
         statusText.position.set(screenWidth / 2, boardBottom + 102);
 
         drawButton(newGameButton);
         drawButton(undoButton);
         drawButton(languageButton);
+        drawHighlightToggle();
         redrawBoard();
+        updateLabels();
     }
 
     function handleKeyboard(event) {
@@ -508,6 +619,7 @@
                     history: [...state.history],
                     highScore: state.highScore,
                     language: state.language,
+                    highlightCorrect: state.highlightCorrect,
                 };
             },
             setCells(cells) {
@@ -535,7 +647,12 @@
                 };
             },
             getControlCenter(name) {
-                const controls = { undo: undoButton, language: languageButton, newGame: newGameButton };
+                const controls = {
+                    undo: undoButton,
+                    language: languageButton,
+                    highlight: highlightButton,
+                    newGame: newGameButton,
+                };
                 const control = controls[name];
                 if (!control) throw new Error(`Control ${name} does not exist.`);
 
@@ -545,6 +662,10 @@
                 };
             },
             toggleLanguage,
+            getHighlightedTiles() {
+                if (!state.highlightCorrect) return [];
+                return state.cells.filter((value, index) => value !== EMPTY && value === index + 1);
+            },
         };
     }
 
@@ -582,9 +703,10 @@
         board = new PIXI.Container();
         boardSurface = new PIXI.Graphics();
         board.addChild(boardSurface);
-        newGameButton = createButton(146, 44, newGame);
-        undoButton = createButton(128, 44, undoMove);
+        newGameButton = createButton(136, 44, newGame);
+        undoButton = createButton(110, 44, undoMove);
         languageButton = createButton(52, 38, toggleLanguage, 15);
+        highlightButton = createToggle(toggleHighlight);
         app.stage.addChild(
             title,
             subtitle,
@@ -593,6 +715,7 @@
             undoButton,
             newGameButton,
             languageButton,
+            highlightButton,
             statusText,
         );
 

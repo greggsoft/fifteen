@@ -55,6 +55,10 @@ function isSolvable(cells) {
     return (inversions + blankRowFromBottom) % 2 === 1;
 }
 
+function hasNoCorrectTiles(cells) {
+    return cells.every((value, index) => value === 0 || value !== index + 1);
+}
+
 test.describe('Fifteen puzzle', () => {
     test.beforeEach(async ({ page }) => {
         await openGame(page);
@@ -74,10 +78,14 @@ test.describe('Fifteen puzzle', () => {
         const state = await getState(page);
 
         expect(isSolvable(state.cells)).toBe(true);
+        expect(hasNoCorrectTiles(state.cells)).toBe(true);
         expect(state.won).toBe(false);
     });
 
     test('animates the opening shuffle', async ({ page }) => {
+        await page.addInitScript(() => {
+            Math.random = () => 0.5;
+        });
         await page.evaluate(() => localStorage.clear());
         await page.goto('/?test');
         await page.waitForFunction(() => Boolean(window.__fifteenTest));
@@ -91,6 +99,7 @@ test.describe('Fifteen puzzle', () => {
         expect(shuffledState.moves).toBe(0);
         expect(shuffledState.won).toBe(false);
         expect(isSolvable(shuffledState.cells)).toBe(true);
+        expect(hasNoCorrectTiles(shuffledState.cells)).toBe(true);
     });
 
     test('moves an adjacent tile with the keyboard', async ({ page }) => {
@@ -162,6 +171,21 @@ test.describe('Fifteen puzzle', () => {
         await expect(page).toHaveTitle('Fifteen Puzzle');
     });
 
+    test('toggles and persists correct-tile highlighting', async ({ page }) => {
+        await setBoard(page, ALMOST_SOLVED);
+        const highlightedBefore = await page.evaluate(() => window.__fifteenTest.getHighlightedTiles());
+        expect(highlightedBefore).toEqual(Array.from({ length: 14 }, (_, index) => index + 1));
+
+        await clickControl(page, 'highlight');
+        expect((await getState(page)).highlightCorrect).toBe(false);
+        expect(await page.evaluate(() => window.__fifteenTest.getHighlightedTiles())).toEqual([]);
+
+        await page.reload();
+        await page.waitForFunction(() => Boolean(window.__fifteenTest));
+
+        expect((await getState(page)).highlightCorrect).toBe(false);
+    });
+
     test('ignores a non-adjacent tile', async ({ page }) => {
         await setBoard(page, ALMOST_SOLVED);
         const center = await page.evaluate(() => window.__fifteenTest.getTileCenter(1));
@@ -184,14 +208,21 @@ test.describe('Fifteen puzzle', () => {
         expect(state.highScore).toBe(1);
     });
 
-    test('persists the high score', async ({ page }) => {
+    test('starts a new game after a saved win and preserves the high score', async ({ page }) => {
         await setBoard(page, ALMOST_SOLVED);
         await page.keyboard.press('ArrowLeft');
         await waitForMove(page);
 
         await page.reload();
         await page.waitForFunction(() => Boolean(window.__fifteenTest));
+        await page.waitForFunction(() => !window.__fifteenTest.getState().shuffling);
 
-        expect((await getState(page)).highScore).toBe(1);
+        const state = await getState(page);
+        expect(state.highScore).toBe(1);
+        expect(state.won).toBe(false);
+        expect(state.moves).toBe(0);
+        expect(state.history).toEqual([]);
+        expect(hasNoCorrectTiles(state.cells)).toBe(true);
+        expect(isSolvable(state.cells)).toBe(true);
     });
 });
