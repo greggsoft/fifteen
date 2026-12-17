@@ -8,12 +8,14 @@
     "email": "greggsoft@gmail.com"
   },
   "scripts": {
+    "build:yandex": "node scripts/build-yandex.js",
     "start": "http-server www -a 127.0.0.1",
     "test": "playwright test",
     "test:ui": "playwright test --ui"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
-    "http-server": "^14.1.1"
+    "http-server": "^14.1.1",
+    "pixi.js": "^8.23.0"
   }
 }

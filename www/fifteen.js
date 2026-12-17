@@ -88,7 +88,14 @@
     let undoButton;
     let languageButton;
     let highlightButton;
+    let languageWasRestored = false;
     const tiles = new Map();
+    const platform = window.fifteenPlatform || {
+        async initialize() {
+            return {};
+        },
+        gameReady() {},
+    };
 
     function isSolved(cells) {
         return cells.every((value, index) => value === (index + 1) % CELL_COUNT);
@@ -151,6 +158,7 @@
 
             state.highScore = Number.isInteger(saved.highScore) && saved.highScore > 0 ? saved.highScore : null;
             state.language = saved.language === 'en' ? 'en' : 'ru';
+            languageWasRestored = true;
             state.highlightCorrect = saved.highlightCorrect !== false;
             if (isSolved(saved.cells)) return false;
 
@@ -385,7 +393,7 @@
         startShuffle();
     }
 
-    function startShuffle() {
+    function startShuffle(onComplete) {
         const moves = createShuffleMoves();
         let moveIndex = 0;
 
@@ -404,6 +412,7 @@
                 state.shuffling = false;
                 updateLabels();
                 saveState();
+                onComplete?.();
                 return;
             }
 
@@ -670,6 +679,8 @@
     }
 
     async function start() {
+        const platformState = await platform.initialize();
+
         await app.init({
             resizeTo: window,
             background: COLORS.background,
@@ -720,11 +731,18 @@
         );
 
         const restored = restoreState();
+        if (!languageWasRestored && platformState.language) {
+            state.language = platformState.language === 'ru' ? 'ru' : 'en';
+        }
         if (!restored) state.cells = solvedCells();
         layout();
         updateLabels();
         exposeTestApi();
-        if (!restored) startShuffle();
+        if (!restored) {
+            startShuffle(() => platform.gameReady());
+        } else {
+            platform.gameReady();
+        }
 
         window.addEventListener('resize', layout);
         window.addEventListener('keydown', handleKeyboard);

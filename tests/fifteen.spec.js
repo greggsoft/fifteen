@@ -226,3 +226,24 @@ test.describe('Fifteen puzzle', () => {
         expect(isSolvable(state.cells)).toBe(true);
     });
 });
+
+test('uses the host platform language and reports Game Ready', async ({ page }) => {
+    await page.addInitScript(() => {
+        window.__platformReadyCalls = 0;
+        window.fifteenPlatform = {
+            async initialize() {
+                return { language: 'en' };
+            },
+            gameReady() {
+                window.__platformReadyCalls += 1;
+            },
+        };
+        localStorage.clear();
+    });
+
+    await openGame(page);
+
+    expect((await getState(page)).language).toBe('en');
+    expect(await page.evaluate(() => window.__platformReadyCalls)).toBe(1);
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
