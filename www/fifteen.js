@@ -7,6 +7,7 @@
     const CELL_COUNT = GRID_SIZE * GRID_SIZE;
     const EMPTY = 0;
     const MOVE_DURATION = 180;
+    const SWIPE_THRESHOLD = 24;
     const SHUFFLE_DURATION = 48;
     const SHUFFLE_STEPS = 48;
     const SHUFFLE_ATTEMPTS = 32;
@@ -28,7 +29,7 @@
             highlight: 'Подсв.',
             shuffling: 'Перемешиваем поле…',
             won: 'Собрано! Отличная партия.',
-            instruction: 'Нажимайте на фишки рядом с пустой клеткой',
+            instruction: 'Смахивайте по полю или нажимайте на фишки',
             instructionDesktop: 'Используйте стрелки или нажимайте на фишки рядом с пустой клеткой',
             aria: 'Игра «Пятнашки». Управляйте фишками мышью, касанием или стрелками.',
             startError: 'Не удалось запустить игру. Обновите страницу.',
@@ -43,7 +44,7 @@
             highlight: 'Hints',
             shuffling: 'Shuffling the board…',
             won: 'Solved! Great game.',
-            instruction: 'Select a tile next to the empty space',
+            instruction: 'Swipe the board or select a tile next to the empty space',
             instructionDesktop: 'Use the arrow keys or select a tile next to the empty space',
             aria: 'Fifteen puzzle. Move tiles with a mouse, touch, or the arrow keys.',
             startError: 'The game could not start. Please refresh the page.',
@@ -88,6 +89,7 @@
     let undoButton;
     let languageButton;
     let highlightButton;
+    let swipeStart = null;
     let languageWasRestored = false;
     const tiles = new Map();
     const platform = window.fifteenPlatform || {
@@ -578,11 +580,20 @@
             + highlightButton.buttonWidth
             + newGameButton.buttonWidth
             + controlsGap * 2;
-        const controlsX = (screenWidth - controlsWidth) / 2;
+        const controlsScale = Math.min(1, (screenWidth - horizontalPadding * 2) / controlsWidth);
+        const scaledControlsWidth = controlsWidth * controlsScale;
+        const controlsX = (screenWidth - scaledControlsWidth) / 2;
+        undoButton.scale.set(controlsScale);
+        highlightButton.scale.set(controlsScale);
+        newGameButton.scale.set(controlsScale);
         undoButton.position.set(controlsX, boardBottom + 46);
-        highlightButton.position.set(controlsX + undoButton.buttonWidth + controlsGap, boardBottom + 49);
+        highlightButton.position.set(
+            controlsX + (undoButton.buttonWidth + controlsGap) * controlsScale,
+            boardBottom + 49,
+        );
         newGameButton.position.set(
-            controlsX + undoButton.buttonWidth + highlightButton.buttonWidth + controlsGap * 2,
+            controlsX
+                + (undoButton.buttonWidth + highlightButton.buttonWidth + controlsGap * 2) * controlsScale,
             boardBottom + 46,
         );
         languageButton.position.set(screenWidth - 70, compact ? 16 : 24);
@@ -596,7 +607,7 @@
         updateLabels();
     }
 
-    function handleKeyboard(event) {
+    function moveInDirection(direction) {
         if (state.animating || state.won) return;
 
         const emptyIndex = state.cells.indexOf(EMPTY);
@@ -609,9 +620,48 @@
             ArrowDown: row > 0 ? emptyIndex - GRID_SIZE : -1,
         };
 
-        if (!(event.key in targets) || targets[event.key] < 0) return;
+        if (!(direction in targets) || targets[direction] < 0) return;
+        moveTile(state.cells[targets[direction]]);
+    }
+
+    function handleKeyboard(event) {
+        if (!event.key.startsWith('Arrow')) return;
         event.preventDefault();
-        moveTile(state.cells[targets[event.key]]);
+        moveInDirection(event.key);
+    }
+
+    function handlePointerDown(event) {
+        if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+
+        const boardSize = state.tileSize * GRID_SIZE + state.gap * (GRID_SIZE + 1);
+        if (
+            event.clientX < board.x
+            || event.clientX > board.x + boardSize
+            || event.clientY < board.y
+            || event.clientY > board.y + boardSize
+        ) return;
+
+        swipeStart = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+    }
+
+    function handlePointerUp(event) {
+        if (!swipeStart || event.pointerId !== swipeStart.pointerId) return;
+
+        const deltaX = event.clientX - swipeStart.x;
+        const deltaY = event.clientY - swipeStart.y;
+        swipeStart = null;
+        if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < SWIPE_THRESHOLD) return;
+
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const direction = Math.abs(deltaX) > Math.abs(deltaY)
+            ? (deltaX < 0 ? 'ArrowLeft' : 'ArrowRight')
+            : (deltaY < 0 ? 'ArrowUp' : 'ArrowDown');
+        moveInDirection(direction);
+    }
+
+    function handlePointerCancel(event) {
+        if (swipeStart?.pointerId === event.pointerId) swipeStart = null;
     }
 
     function exposeTestApi() {
@@ -666,8 +716,8 @@
                 if (!control) throw new Error(`Control ${name} does not exist.`);
 
                 return {
-                    x: control.x + control.buttonWidth / 2,
-                    y: control.y + control.buttonHeight / 2,
+                    x: control.x + control.buttonWidth * control.scale.x / 2,
+                    y: control.y + control.buttonHeight * control.scale.y / 2,
                 };
             },
             toggleLanguage,
@@ -746,6 +796,9 @@
 
         window.addEventListener('resize', layout);
         window.addEventListener('keydown', handleKeyboard);
+        app.canvas.addEventListener('pointerdown', handlePointerDown);
+        window.addEventListener('pointerup', handlePointerUp, true);
+        window.addEventListener('pointercancel', handlePointerCancel);
     }
 
     start().catch((error) => {

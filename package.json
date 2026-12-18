@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build:yandex": "node scripts/build-yandex.js",
+    "screenshots:yandex": "node scripts/capture-yandex-screenshots.js",
     "start": "http-server www -a 127.0.0.1",
     "test": "playwright test",
     "test:ui": "playwright test --ui"

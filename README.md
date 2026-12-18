@@ -28,6 +28,16 @@ shuffle. The regular `www` directory remains the GitHub Pages version without th
 When a GitHub Release is published, GitHub Actions builds the same archive from the
 release tag and attaches `fifteen-yandex.zip` to that release automatically.
 
+The Yandex Games icon is stored in `assets/yandex/icon.png`. To regenerate the
+desktop and mobile gameplay screenshots after a visual change, run:
+
+```sh
+npm run screenshots:yandex
+```
+
+The command writes two 1920×1080 desktop screenshots and two 1080×1920 mobile
+screenshots to `assets/yandex/screenshots`.
+
 ## Test
 
 ```sh

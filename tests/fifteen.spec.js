@@ -129,6 +129,21 @@ test.describe('Fifteen puzzle', () => {
         expect(state.moves).toBe(1);
     });
 
+    test('moves an adjacent tile with a swipe', async ({ page }) => {
+        await setBoard(page, ALMOST_SOLVED);
+        const center = await page.evaluate(() => window.__fifteenTest.getTileCenter(15));
+
+        await page.mouse.move(center.x, center.y);
+        await page.mouse.down();
+        await page.mouse.move(center.x - 60, center.y, { steps: 4 });
+        await page.mouse.up();
+        await waitForMove(page);
+
+        const state = await getState(page);
+        expect(state.cells.at(-1)).toBe(0);
+        expect(state.moves).toBe(1);
+    });
+
     test('undoes the latest move with the undo button', async ({ page }) => {
         await setBoard(page, TWO_MOVES_FROM_SOLVED);
         await page.keyboard.press('ArrowLeft');
@@ -246,4 +261,17 @@ test('uses the host platform language and reports Game Ready', async ({ page }) 
     expect((await getState(page)).language).toBe('en');
     expect(await page.evaluate(() => window.__platformReadyCalls)).toBe(1);
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+});
+
+test('keeps the controls inside a narrow mobile viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 640 });
+    await openGame(page);
+
+    const centers = await page.evaluate(() => [
+        window.__fifteenTest.getControlCenter('undo'),
+        window.__fifteenTest.getControlCenter('highlight'),
+        window.__fifteenTest.getControlCenter('newGame'),
+    ]);
+
+    expect(centers.every(({ x }) => x > 0 && x < 360)).toBe(true);
 });
